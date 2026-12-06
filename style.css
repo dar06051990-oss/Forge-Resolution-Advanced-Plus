@@ -1,0 +1,26 @@
+.rap-side{display:flex;flex-direction:column;align-items:stretch;gap:4px;width:100%;min-width:76px;max-width:116px;margin:0 auto 2px;box-sizing:border-box}
+.rap-category{width:100%;min-width:0;font:inherit;font-size:12px;padding:5px 3px;border:1px solid var(--border-color-primary,#555);border-radius:var(--radius-md,6px);color:var(--body-text-color,inherit);background:var(--input-background-fill,#343e4c);cursor:pointer}
+.rap-panel{display:flex;flex-direction:column;gap:3px;width:100%;min-width:0;margin:5px 0;box-sizing:border-box}
+.rap-ratios{display:flex;flex-wrap:wrap;gap:5px;width:100%}
+.rap-btn{font:inherit;font-weight:600;font-size:13px;min-height:36px;border:1px solid var(--button-secondary-border-color,transparent);border-radius:var(--button-large-radius,7px);background:var(--button-secondary-background-fill,#495363);color:var(--button-secondary-text-color,#fff);cursor:pointer;box-sizing:border-box;padding:4px 8px;flex:1 1 54px;text-align:center}
+.rap-btn:hover{background:var(--button-secondary-background-fill-hover,#5a6879)}
+.rap-btn.rap-active,.rap-btn[aria-pressed=true]{outline:1px solid var(--color-accent,#6095ef);background:var(--button-primary-background-fill,#456b9f);color:var(--button-primary-text-color,#fff)}
+.rap-swap{flex:0 0 34px;padding:0}.rap-lock{min-height:25px;flex:auto;padding:2px}.rap-info{font-size:11px;text-align:right;color:var(--body-text-color-subdued,inherit);opacity:.85;min-height:0}.rap-info:empty{display:none}
+/* Custom category picker: no OS-native white popup. */
+.rap-side{min-width:0;max-width:100%;margin:0 auto 2px;align-items:center}
+.rap-picker{position:relative;width:100%;max-width:116px;min-width:56px}
+.rap-category{display:block;width:100%;min-height:36px;padding:4px 14px 4px 5px;text-align:center;position:relative;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:var(--button-secondary-background-fill,#495363);color:var(--button-secondary-text-color,#fff);border:1px solid var(--border-color-primary,#555)}
+.rap-category::after{content:'▾';position:absolute;right:4px;top:50%;transform:translateY(-50%);font-size:10px}
+.rap-menu{position:absolute;top:calc(100% + 3px);left:0;min-width:112px;width:max-content;max-width:210px;z-index:1000;background:var(--block-background-fill,var(--background-fill-primary,#171b26));color:var(--body-text-color,#e4e9f2);border:1px solid var(--border-color-primary,#555);border-radius:6px;box-shadow:0 6px 18px #0005;padding:3px;max-height:300px;overflow:auto}
+.rap-menu[hidden]{display:none!important}.rap-option{display:block;width:100%;text-align:left;padding:7px 10px;font:inherit;font-size:12px;background:transparent;color:inherit;border:0;border-radius:4px;cursor:pointer}.rap-option:hover,.rap-option:focus-visible,.rap-option[aria-selected=true]{background:var(--button-secondary-background-fill-hover,#495363);color:var(--button-secondary-text-color,#fff)}
+.rap-ratios .rap-lock{flex:0 0 34px;min-height:36px;padding:0}.rap-btn:focus-visible,.rap-category:focus-visible{outline:2px solid var(--color-accent,#6095ef)}
+
+/* Opaque surface even when Forge's block/button theme tokens are transparent. */
+.rap-menu{background:linear-gradient(var(--block-background-fill,transparent),var(--block-background-fill,transparent)),linear-gradient(var(--background-fill-primary,transparent),var(--background-fill-primary,transparent));background-color:#f3f4f6;isolation:isolate;opacity:1;color:var(--body-text-color,#20242b);z-index:10000}
+.dark .rap-menu,:host(.dark) .rap-menu{background:linear-gradient(var(--block-background-fill,transparent),var(--block-background-fill,transparent)),linear-gradient(var(--background-fill-primary,transparent),var(--background-fill-primary,transparent));background-color:#171b26;color:var(--body-text-color,#e4e9f2)}
+.rap-btn:disabled,.rap-category:disabled{opacity:.35;cursor:not-allowed;outline:none}
+
+/* Proportional outlines follow the displayed aspect ratio and inherit theme colors. */
+.rap-btn[data-ratio]{display:inline-flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap}
+.rap-ratio-icon{width:18px;height:18px;flex:0 0 18px;display:block;pointer-events:none}
+.rap-ratio-text{line-height:1;pointer-events:none}
