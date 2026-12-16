@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.1.0
+
+- Save Width, Height, category, aspect ratio, orientation, lock and Auto anchor in a shared browser state.
+- Preserve the selection across UI presets, txt2img / img2img, UI rebuilds and Forge restarts at the same address.
+- Fit temporarily to the actual slider limits without losing the preferred resolution.
+- Preserve intentional native size imports and orientation swaps.
+- Add persistence regression tests. No dependencies or Forge core changes.
+
 ## v1.0.0
 
 First public release, based on the maintainer-tested v0.1.9.

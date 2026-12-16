@@ -1,4 +1,4 @@
-"""Forge Resolution Advanced Plus v1.0.0: UI only."""
+"""Forge Resolution Advanced Plus v1.1.0: UI only."""
 import gradio as gr
 from modules import shared, script_callbacks
 

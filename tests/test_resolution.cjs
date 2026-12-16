@@ -17,7 +17,7 @@ console.log('PASS: live bounds, category allowlist, portrait, individual unavail
 // Exercise actual event/commit handlers using mocked host controls. Not a real Gradio browser test.
 const vm=require('node:vm');const fs=require('node:fs');
 let code=fs.readFileSync(require('node:path').join(__dirname,'../javascript/resolution-advanced-plus.js'),'utf8');
-code=code.replace('let queued=false;function refresh()', 'globalThis.handlers={manual,sync,lockedPair,target};return;let queued=false;function refresh()');
+code=code.replace('let queued=false;function refresh()', 'globalThis.handlers={manual,sync,lockedPair,target,reset(){preferred=null;}};return;let queued=false;function refresh()');
 class FakeInput {constructor(type,value){this.type=type;this._value=String(value);}get value(){return this._value;}set value(v){this._value=String(v);}get valueAsNumber(){return this.value===''?NaN:Number(this.value);}getAttribute(k){return {min:'64',max:'4096',step:'8'}[k]??null;}dispatchEvent(){}}
 function fakeControl(v){const n=new FakeInput('number',v),r=new FakeInput('range',v);return {n,r,querySelector(q){return q.includes('number')?n:r;}};}
 const tasks=[];const ctx={console,HTMLInputElement:FakeInput,Event:class{},queueMicrotask:f=>tasks.push(f),AbortController};vm.createContext(ctx);vm.runInContext(code,ctx);
@@ -40,7 +40,7 @@ assert.equal(autoPair(0,720,'16:9',false),null);
 console.log('PASS: Auto uses current short-side anchor, orientation, square, and bounds');
 
 // Regression: portrait selection must survive manual height input, even if width is temporarily larger.
-state.category='Auto';state.locked=false;state.vertical=true;state.autoAnchor=null;state.w.n.value='512';state.h.n.value='912';state.last=[512,912];
+ctx.handlers.reset();state.category='Auto';state.locked=false;state.vertical=true;state.autoAnchor=null;state.w.n.value='512';state.h.n.value='912';state.last=[512,912];
 event(state.h,'input','256','number',1);event(state.h,'change','256','number',1);flush();sync(state);
 assert.equal(state.vertical,true);assert.equal(state.autoAnchor,1);
 assert.deepEqual(Array.from(ctx.handlers.target(state,'16:9')),[144,256]);

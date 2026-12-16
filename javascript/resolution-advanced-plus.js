@@ -1,4 +1,4 @@
-/* Forge Resolution Advanced Plus v1.0.0. Independent UI implementation.
+/* Forge Resolution Advanced Plus v1.1.0. Independent UI implementation.
  * Preset data adapted from ComfyUI-Empty-Latent-Advanced-Plus (MIT).
  * Original Empty Latent Advanced by ameyukisora, copyright 2025.
  */
@@ -30,6 +30,100 @@ function availableCategories(table,rs,vertical,bw,bh,configured,hide=true){const
 function ratioIconGeometry(label){const n=ratio(label);if(!n)return null;const w=18*Math.min(1,n),h=18*Math.min(1,1/n);return {x:(22-w)/2,y:(22-h)/2,width:w,height:h};}
 if(typeof module!=='undefined'&&module.exports){module.exports={BASE,ratio,fit,preset,tableWithCustom,multiple,lockedPair,fitsPreset,availableCategories,autoPair,ratioIconGeometry,additionalRatios};return;}
 const states=new Map();
+// One preferred state for both generation tabs. Native preset changes and
+// temporary slider limits must never overwrite the user's requested size.
+function validPair(d){return Array.isArray(d)&&d.length===2&&d.every(x=>Number.isFinite(x)&&x>0&&x<=65536);}
+function normalizeState(v){
+ if(!v||!validPair(v.size))return null;
+ const size=v.size.slice();
+ return {size,category:v.category==='Auto'||Object.hasOwn(BASE,v.category)?v.category:'Auto',
+ selected:ratio(v.selected)&&Number.isFinite(ratio(v.selected))?v.selected:'16:9',
+ vertical:typeof v.vertical==='boolean'?v.vertical:size[0]<size[1],
+ locked:v.locked===true,lockRatio:Number.isFinite(v.lockRatio)&&v.lockRatio>0?v.lockRatio:size[0]/size[1],
+ autoAnchor:v.autoAnchor===0||v.autoAnchor===1?v.autoAnchor:null};
+}
+function loadShared(){try{return normalizeState(JSON.parse(storage('shared','state-v1')||'null'));}catch{return null;}}
+let preferred=loadShared();
+function remember(s,changes={}){
+ const initial={size:read(s),category:s.category,selected:s.selected,vertical:s.vertical,
+ locked:s.locked,lockRatio:s.lockRatio,autoAnchor:s.autoAnchor};
+ const next=normalizeState({...initial,...preferred,...changes});
+ if(!next)return;
+ preferred=next;
+ storage('shared','state-v1',JSON.stringify(next));
+ // The other tab may have different maximum dimensions. It gets a fitted
+ // copy, not permission to change the saved preferred size.
+ for(const other of states.values())if(other!==s&&!other.nativeEdit)sync(other);
+}
+function samePair(a,b){return !!a&&!!b&&a.length===2&&b.length===2&&a[0]===b[0]&&a[1]===b[1];}
+function restoreState(s){
+ if(!preferred)return false;
+ const d=fit(...preferred.size,bounds(s.w),bounds(s.h));
+ if(!d)return false;
+ s.category=preferred.category;s.selected=preferred.selected;s.vertical=preferred.vertical;
+ s.locked=preferred.locked;s.lockRatio=preferred.lockRatio;s.autoAnchor=preferred.autoAnchor;
+ if(!s.buttons.some(b=>b.dataset.ratio===s.selected))s.selected='16:9';
+ const current=read(s);
+ if(!samePair(current,d)){
+  s.writing=true;
+  try{if(current[0]!==d[0])setInput(s.w,d[0]);if(current[1]!==d[1])setInput(s.h,d[1]);}
+  finally{s.writing=false;}
+ }
+ s.last=d;
+ s.adjustment=samePair(d,preferred.size)?'':`Saved ${preferred.size[0]} × ${preferred.size[1]}; temporarily fitted to Forge limits`;
+ if(s.label.title!==s.adjustment)s.label.title=s.adjustment;
+ refreshCategories(s);
+ const p=target(s,s.selected),a=p&&fit(...p,bounds(s.w),bounds(s.h));
+ s.matches=samePair(d,a);
+ draw(s);
+ return true;
+}
+// Native explicit actions (detect image size, paste generation parameters,
+// send to a tab) may legitimately supply new dimensions asynchronously.
+// A normal UI preset change is not such an action.
+function allowNative(s,kind='import'){
+ if(!s)return;
+ s.nativeEdit={kind,before:read(s),until:Date.now()+10000,changed:null,changedAt:0};
+}
+function nativePending(s){
+ const tx=s.nativeEdit;if(!tx)return false;
+ const d=read(s),now=Date.now();
+ if(tx.kind==='swap'){
+  if(samePair(d,tx.before)&&now<tx.until)return true;
+  s.nativeEdit=null;return false;
+ }
+ if(validPair(d)&&!samePair(d,tx.before)){
+  if(!samePair(d,tx.changed)){tx.changed=d.slice();tx.changedAt=now;}
+  if(now-tx.changedAt>=100||now>=tx.until){
+   s.nativeEdit=null;s.last=d;s.lockRatio=d[0]/d[1];s.matches=false;s.adjustment='';
+   remember(s,{size:d,lockRatio:s.lockRatio});return false;
+  }
+ }else{tx.changed=null;}
+ if(now>=tx.until){s.nativeEdit=null;return false;}
+ return true;
+}
+function swapNative(s){
+ const d=preferred?.size||read(s);if(!validPair(d))return;
+ allowNative(s,'swap');s.nativeEdit.until=Date.now()+3000;
+ s.vertical=!s.vertical;s.autoAnchor=null;
+ s.lockRatio=s.locked&&s.lockRatio>0?1/s.lockRatio:d[1]/d[0];
+ remember(s,{size:[d[1],d[0]],vertical:s.vertical,autoAnchor:null,lockRatio:s.lockRatio});
+ draw(s);
+}
+function nativeAction(e){
+ const path=e.composedPath?.()||[];const ids=path.map(x=>x?.id).filter(Boolean);
+ if(ids.includes('forge_ui_preset')||ids.includes('setting_sd_model_checkpoint')){
+  for(const s of states.values())s.nativeEdit=null;
+  return;
+ }
+ if(ids.includes('img2img_detect_image_size_btn')||ids.some(x=>/^(?:txt2img|img2img|extras)_send_to_(?:img2img|inpaint)$/.test(x))||ids.includes('img2img_tab')||ids.includes('inpaint_tab'))allowNative(states.get('img2img'));
+ else if(ids.includes('txt2img_tab'))allowNative(states.get('txt2img'));
+ else if(ids.includes('paste')){
+  if(ids.includes('tab_txt2img'))allowNative(states.get('txt2img'));
+  else if(ids.includes('tab_img2img'))allowNative(states.get('img2img'));
+ }
+}
+
 function option(k,d){try{return (typeof opts!=='undefined'?opts:window.opts)?.[k]??d;}catch{return d;}}
 function root(){return typeof gradioApp==='function'?gradioApp():document;}
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;}
@@ -43,19 +137,21 @@ function storage(page,key,val){try{const k='forge-rap:'+location.pathname+':'+pa
 function drawRatioButton(b,title){if(b.dataset.displayRatio===title)return;const g=ratioIconGeometry(title);const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 22 22');svg.setAttribute('class','rap-ratio-icon');svg.setAttribute('aria-hidden','true');svg.setAttribute('focusable','false');const rect=document.createElementNS('http://www.w3.org/2000/svg','rect');for(const [k,v] of Object.entries(g))rect.setAttribute(k,String(v));rect.setAttribute('rx','1');rect.setAttribute('fill','none');rect.setAttribute('stroke','currentColor');rect.setAttribute('stroke-width','1.5');svg.append(rect);b.replaceChildren(svg,el('span','rap-ratio-text',title));b.dataset.displayRatio=title;}
 function draw(s){refreshCategories(s);const [w,h]=read(s);const label=option('rap_show_mp',true)&&w>0&&h>0?`${w} × ${h} · ${(w*h/1e6).toFixed(2)} MP${s.adjustment?' · adjusted':''}`:'';if(s.label.textContent!==label)s.label.textContent=label;const icon=s.locked?'🔒':'🔓';if(s.lock.textContent!==icon)s.lock.textContent=icon;if(s.lock.getAttribute('aria-pressed')!==String(s.locked))s.lock.setAttribute('aria-pressed',String(s.locked));for(const b of s.buttons){const a=b.dataset.ratio;const title=s.vertical?a.split(':').reverse().join(':'):a;drawRatioButton(b,title);b.classList.toggle('rap-active',a===s.selected&&s.matches);const pressed=String(a===s.selected&&s.matches);if(b.getAttribute('aria-pressed')!==pressed)b.setAttribute('aria-pressed',pressed);const p=target(s,a);const disabled=!p||(s.category!=='Auto'&&!fitsPreset(p,bounds(s.w),bounds(s.h)));if(b.disabled!==disabled)b.disabled=disabled;if(p){const d=fit(...p,bounds(s.w),bounds(s.h));const tip=d?`${d[0]} × ${d[1]}`: 'Unavailable';if(b.title!==tip)b.title=tip;}}}
 function apply(s,w,h){s.editing=undefined;s.pendingCommit=null;const d=fit(w,h,bounds(s.w),bounds(s.h));if(!d){s.label.textContent='Resolution exceeds Forge limits';return false;}s.writing=true;try{setInput(s.w,d[0]);setInput(s.h,d[1]);s.last=d;s.lockRatio=d[0]/d[1];}finally{s.writing=false;}draw(s);s.adjustment=(Math.abs(d[0]-w)>1||Math.abs(d[1]-h)>1)?`Requested ${Math.round(w)} × ${Math.round(h)}; aligned to Forge limits`:'';s.label.title=s.adjustment;draw(s);return true;}
-function choose(s,r){if(s.category==='Auto'&&s.editing!==undefined)s.autoAnchor=s.editing;const p=target(s,r);if(!p||!s.available?.includes(s.category)||(s.category!=='Auto'&&!fitsPreset(p,bounds(s.w),bounds(s.h))))return;s.selected=r;s.matches=true;apply(s,...p);storage(s.page,'ratio',r);}
-function sync(s){if(s.writing||s.dragging||s.editing!==undefined||s.pendingCommit)return;const d=read(s);if(!d.every(x=>x>0&&Number.isFinite(x)))return;if(!s.last||d.some((x,i)=>x!==s.last[i])){s.last=d;s.adjustment='';s.matches=false;s.lockRatio=d[0]/d[1];const p=target(s,s.selected);if(p){const a=fit(...p,bounds(s.w),bounds(s.h));s.matches=!!a&&a.every((x,i)=>x===d[i]);}}draw(s);}
+function choose(s,r,categoryChanged=false){if(s.category==='Auto'&&s.editing!==undefined)s.autoAnchor=s.editing;const p=target(s,r);if(!p||!s.available?.includes(s.category)||(s.category!=='Auto'&&!fitsPreset(p,bounds(s.w),bounds(s.h))))return;s.nativeEdit=null;s.selected=r;s.matches=true;if(apply(s,...p))remember(s,{size:read(s),selected:r,vertical:s.vertical,autoAnchor:s.autoAnchor,lockRatio:s.lockRatio,...(categoryChanged?{category:s.category}:{})});}
+function sync(s){if(s.writing||s.dragging||s.editing!==undefined||s.pendingCommit)return;if(nativePending(s))return;if(preferred&&restoreState(s))return;const d=read(s);if(!d.every(x=>x>0&&Number.isFinite(x)))return;if(!s.last||d.some((x,i)=>x!==s.last[i])){s.last=d;s.adjustment='';s.matches=false;s.lockRatio=d[0]/d[1];const p=target(s,s.selected);if(p){const a=fit(...p,bounds(s.w),bounds(s.h));s.matches=!!a&&a.every((x,i)=>x===d[i]);}}draw(s);}
 // Keep the initial locked ratio, never derive it from a rounded intermediate pair.
 function lockedPair(v,i,r,bw,bh){return fit(i===0?v:v*r,i===0?v/r:v,bw,bh);}
 // Numeric typing is a transaction: intermediate digits must never change the
 // partner dimension or the captured ratio. Commit on change/blur/Enter.
 function commitManual(s,i,v){
  if(!Number.isFinite(v)||v<=0){const prev=s.last;if(prev){s.writing=true;try{setInput(i===0?s.w:s.h,prev[i]);}finally{s.writing=false;}}return;}
+ s.nativeEdit=null;
  if(s.category==='Auto')s.autoAnchor=i;
- const r=s.lockRatio;const d=s.locked&&r>0?lockedPair(v,i,r,bounds(s.w),bounds(s.h)):null;
- if(!d){sync(s);return;}
- s.writing=true;try{setInput(s.w,d[0]);setInput(s.h,d[1]);s.last=d;s.matches=false;s.adjustment='';}finally{s.writing=false;}
- draw(s);
+ const r=s.lockRatio,current=read(s);current[i]=v;
+ const d=s.locked&&r>0?lockedPair(v,i,r,bounds(s.w),bounds(s.h)):validPair(current)?fit(...current,bounds(s.w),bounds(s.h)):null;
+ if(!d)return;
+ s.writing=true;try{if(!samePair(read(s),d)){setInput(s.w,d[0]);setInput(s.h,d[1]);}s.last=d;s.matches=false;s.adjustment='';if(!s.locked)s.lockRatio=d[0]/d[1];}finally{s.writing=false;}
+ remember(s,{size:d,autoAnchor:s.autoAnchor,lockRatio:s.lockRatio});draw(s);
 }
 function queueCommit(s,i,v){
  s.editing=undefined;const token={};s.pendingCommit=token;
@@ -75,7 +171,7 @@ function manual(s,e,i){
  if(input.type!=='range'||!Number.isFinite(v)||v<=0)return;
  if(s.category==='Auto')s.autoAnchor=i;
  s.editing=undefined;
- if(!s.locked){if(e.type==='change'){s.dragging=false;sync(s);}return;}
+ if(!s.locked){if(e.type==='input')s.dragging=true;if(e.type==='change'){s.dragging=false;queueCommit(s,i,v);}return;}
  if(e.type==='change'){s.dragging=false;queueCommit(s,i,v);return;}
  if(e.type!=='input')return;
  const d=lockedPair(v,i,s.lockRatio,bounds(s.w),bounds(s.h));if(!d)return;
@@ -90,14 +186,15 @@ function refreshCategories(s){
  if(s.trigger.textContent!==(s.category||'—'))s.trigger.textContent=s.category||'—';
  s.trigger.disabled=!available.length;
  const key=JSON.stringify(available);
- if(s.menuKey!==key){s.menuKey=key;s.menu.replaceChildren();for(const c of available){const b=el('button','rap-option',c);b.type='button';b.setAttribute('role','option');b.addEventListener('click',()=>{s.category=c;s.closeMenu();storage(s.page,'category',c);if(c==='Auto'){s.autoAnchor=null;s.matches=false;draw(s);s.trigger.focus();return;}const r=rs.find(r=>r===s.selected&&(!hide||fitsPreset(preset(s.table,c,r,s.vertical),bounds(s.w),bounds(s.h))))||rs.find(r=>!hide||fitsPreset(preset(s.table,c,r,s.vertical),bounds(s.w),bounds(s.h)));if(r)choose(s,r);draw(s);s.trigger.focus();});s.menu.append(b);}}
+ if(s.menuKey!==key){s.menuKey=key;s.menu.replaceChildren();for(const c of available){const b=el('button','rap-option',c);b.type='button';b.setAttribute('role','option');b.addEventListener('click',()=>{s.category=c;s.closeMenu();s.nativeEdit=null;if(c==='Auto'){s.autoAnchor=null;s.matches=false;remember(s,{category:c,autoAnchor:null});draw(s);s.trigger.focus();return;}const r=rs.find(r=>r===s.selected&&(!hide||fitsPreset(preset(s.table,c,r,s.vertical),bounds(s.w),bounds(s.h))))||rs.find(r=>!hide||fitsPreset(preset(s.table,c,r,s.vertical),bounds(s.w),bounds(s.h)));if(r)choose(s,r,true);draw(s);s.trigger.focus();});s.menu.append(b);}}
  for(const b of s.menu.children){const v=String(b.textContent===s.category);if(b.getAttribute('aria-selected')!==v)b.setAttribute('aria-selected',v);}
 }
 function categoryPicker(s){const wrap=el('div','rap-picker');const trigger=s.trigger=el('button','rap-category',s.category);trigger.type='button';trigger.title='Resolution category';trigger.setAttribute('aria-haspopup','listbox');trigger.setAttribute('aria-expanded','false');const menu=s.menu=el('div','rap-menu');menu.hidden=true;menu.setAttribute('role','listbox');const close=s.closeMenu=()=>{menu.hidden=true;trigger.setAttribute('aria-expanded','false');};trigger.addEventListener('click',()=>{refreshCategories(s);if(!s.available.length)return;const color=getComputedStyle(trigger).color;const rgb=color.match(/[\d.]+/g);const lightText=rgb&&rgb.length>=3&&(.2126*Number(rgb[0])+.7152*Number(rgb[1])+.0722*Number(rgb[2]))>145;menu.style.backgroundColor=lightText?'#171b26':'#f3f4f6';menu.hidden=!menu.hidden;trigger.setAttribute('aria-expanded',String(!menu.hidden));});document.addEventListener('pointerdown',e=>{if(!e.composedPath().includes(wrap))close();},{signal:s.abort.signal});wrap.addEventListener('keydown',e=>{if(e.key==='Escape'){close();trigger.focus();}else if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();refreshCategories(s);if(!s.available.length)return;menu.hidden=false;trigger.setAttribute('aria-expanded','true');const a=[...menu.children],i=a.indexOf(root().activeElement||document.activeElement);a[(i+(e.key==='ArrowDown'?1:-1)+a.length)%a.length]?.focus();}});wrap.append(trigger,menu);return wrap;}
-function mount(page){const w=control(page,'width'),h=control(page,'height'),side=control(page,'dimensions_row'),seed=control(page,'seed_row'),col=control(page,'column_size');if(!number(w)||!number(h)||!side||!col)return;let old=states.get(page);if(old&&old.w===w&&old.h===h&&old.sideBox.isConnected&&old.panel.isConnected){if(seed&&old.panel.previousElementSibling!==seed)seed.after(old.panel);sync(old);return;}if(old){old.abort.abort();old.sideBox.remove();old.panel.remove();}const table=BASE;let category=storage(page,'category')||'Auto';if(category!=='Auto'&&!Object.hasOwn(table,category))category='Auto';const current=[Number(number(w).value),Number(number(h).value)];const s={page,w,h,table,category,selected:storage(page,'ratio')||'16:9',vertical:current[0]<current[1],autoAnchor:null,locked:false,lockRatio:current[0]/current[1],last:current,writing:false,matches:false,buttons:[],abort:new AbortController()};states.set(page,s);const sideBox=s.sideBox=el('div','rap-side');sideBox.append(categoryPicker(s));side.prepend(sideBox);const panel=s.panel=el('div','rap-panel');const row=el('div','rap-ratios');const lock=s.lock=el('button','rap-btn rap-lock');lock.type='button';lock.title='Lock current width/height ratio';lock.addEventListener('click',()=>{s.editing=undefined;s.pendingCommit=null;s.locked=!s.locked;const d=read(s);s.lockRatio=d[0]/d[1];draw(s);});row.append(lock);function addButtons(parent,rs){for(const a of rs){const b=el('button','rap-btn',a);b.type='button';b.dataset.ratio=a;b.addEventListener('click',()=>choose(s,a));parent.append(b);s.buttons.push(b);}}addButtons(row,RATIOS.split(','));panel.append(row);const extra=additionalRatios(option('rap_ratios',''));if(extra.length){const extraRow=el('div','rap-ratios rap-extra-ratios');addButtons(extraRow,extra);panel.append(extraRow);}if(!s.buttons.some(b=>b.dataset.ratio===s.selected))s.selected='16:9';s.label=el('div','rap-info');panel.append(s.label);const seedAnchor=seed;const anchor=seedAnchor&&seedAnchor!==document.body?seedAnchor:col.parentElement;anchor.after(panel);for(const [i,c] of [w,h].entries()){
+function mount(page){const w=control(page,'width'),h=control(page,'height'),side=control(page,'dimensions_row'),seed=control(page,'seed_row'),col=control(page,'column_size');if(!number(w)||!number(h)||!side||!col)return;let old=states.get(page);if(old&&old.w===w&&old.h===h&&old.sideBox.isConnected&&old.panel.isConnected){if(seed&&old.panel.previousElementSibling!==seed)seed.after(old.panel);if(!preferred&&validPair(read(old)))remember(old);sync(old);return;}if(old){old.abort.abort();old.sideBox.remove();old.panel.remove();}const table=BASE;let category=storage(page,'category')||'Auto';if(category!=='Auto'&&!Object.hasOwn(table,category))category='Auto';const current=[Number(number(w).value),Number(number(h).value)];const s={page,w,h,table,category,selected:storage(page,'ratio')||'16:9',vertical:current[0]<current[1],autoAnchor:null,locked:false,lockRatio:current[0]/current[1],last:current,writing:false,matches:false,buttons:[],abort:new AbortController()};states.set(page,s);const sideBox=s.sideBox=el('div','rap-side');sideBox.append(categoryPicker(s));side.prepend(sideBox);const panel=s.panel=el('div','rap-panel');const row=el('div','rap-ratios');const lock=s.lock=el('button','rap-btn rap-lock');lock.type='button';lock.title='Lock current width/height ratio';lock.addEventListener('click',()=>{s.editing=undefined;s.pendingCommit=null;s.locked=!s.locked;const d=read(s);s.lockRatio=d[0]/d[1];remember(s,{locked:s.locked,lockRatio:s.lockRatio});draw(s);});row.append(lock);function addButtons(parent,rs){for(const a of rs){const b=el('button','rap-btn',a);b.type='button';b.dataset.ratio=a;b.addEventListener('click',()=>choose(s,a));parent.append(b);s.buttons.push(b);}}addButtons(row,RATIOS.split(','));panel.append(row);const extra=additionalRatios(option('rap_ratios',''));if(extra.length){const extraRow=el('div','rap-ratios rap-extra-ratios');addButtons(extraRow,extra);panel.append(extraRow);}if(!s.buttons.some(b=>b.dataset.ratio===s.selected))s.selected='16:9';s.label=el('div','rap-info');panel.append(s.label);const seedAnchor=seed;const anchor=seedAnchor&&seedAnchor!==document.body?seedAnchor:col.parentElement;anchor.after(panel);for(const [i,c] of [w,h].entries()){
  for(const type of ['input','change','focusout','keydown'])c.addEventListener(type,e=>{if(e.target.matches?.('input[type=range],input[type=number]'))manual(s,e,i);},{capture:true,signal:s.abort.signal});
  c.addEventListener('pointerdown',e=>{if(e.target.type==='range'){s.dragging=true;s.editing=undefined;}},{signal:s.abort.signal});
-}document.addEventListener('pointerup',()=>{s.dragging=false;},{signal:s.abort.signal});document.addEventListener('pointercancel',()=>{s.dragging=false;},{signal:s.abort.signal});const nativeSwap=control(page,'res_switch_btn');nativeSwap?.addEventListener('click',()=>{s.vertical=!s.vertical;s.autoAnchor=null;if(s.locked)s.lockRatio=1/s.lockRatio;draw(s);},{signal:s.abort.signal});draw(s);console.info('[RAP] Mounted',page);}
+}document.addEventListener('pointerup',()=>{s.dragging=false;},{signal:s.abort.signal});document.addEventListener('pointercancel',()=>{s.dragging=false;},{signal:s.abort.signal});const nativeSwap=control(page,'res_switch_btn');nativeSwap?.addEventListener('click',()=>swapNative(s),{capture:true,signal:s.abort.signal});const generate=control(page,'generate');generate?.addEventListener('click',()=>sync(s),{capture:true,signal:s.abort.signal});if(!preferred&&validPair(read(s)))remember(s);sync(s);console.info('[RAP] Mounted',page);}
 let queued=false;function refresh(){if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;if(!option('rap_enabled',true))return;for(const p of ['txt2img','img2img'])try{mount(p);}catch(e){console.warn('[RAP]',p,e);}});}
+document.addEventListener('click',nativeAction,true);
 if(typeof onUiUpdate==='function')onUiUpdate(refresh);if(typeof onOptionsAvailable==='function')onOptionsAvailable(refresh);setInterval(refresh,750);refresh();
 })();
