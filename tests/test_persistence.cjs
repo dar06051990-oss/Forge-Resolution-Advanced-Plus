@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '../javascript/resolution-advanced-plus.js'), 'utf8');
-const code = source.replace('let queued=false;function refresh()', `globalThis.test={sync,remember,manual,choose,swapNative,allowNative,nativeAction,states,normalizeState,loadShared,get preferred(){return preferred;},reset(){preferred=null;}};return;let queued=false;function refresh()`);
+const code = source.replace('let queued=false;function refresh()', `globalThis.test={sync,remember,manual,choose,swapNative,allowNative,nativeAction,beginBuilder,states,normalizeState,loadShared,get preferred(){return preferred;},reset(){preferred=null;}};return;let queued=false;function refresh()`);
 assert.notEqual(code, source);
 class FakeInput {
   constructor(type,value,max){this.type=type;this._value=String(value);this.max=max;}
@@ -16,7 +16,7 @@ class FakeInput {
 function control(v,max){const n=new FakeInput('number',v,max),r=new FakeInput('range',v,max);return {n,r,querySelector(q){return q.includes('number')?n:r;}};}
 const kv = new Map();
 const localStorage = {getItem:k=>kv.get(k)??null,setItem:(k,v)=>kv.set(k,v)};
-function session(){const tasks=[];let now=1000;const ctx={console,localStorage,location:{pathname:'/'},HTMLInputElement:FakeInput,Event:class{},queueMicrotask:f=>tasks.push(f),AbortController,Date:{now:()=>now}};vm.createContext(ctx);vm.runInContext(code,ctx);return {h:ctx.test,flush(){while(tasks.length)tasks.shift()();},advance(ms){now+=ms;}};}
+function session(){const tasks=[];let now=1000;const elements=new Map();const ctx={console,localStorage,document:{querySelector:q=>elements.get(q)||null},location:{pathname:'/'},HTMLInputElement:FakeInput,Event:class{},queueMicrotask:f=>tasks.push(f),AbortController,Date:{now:()=>now}};vm.createContext(ctx);vm.runInContext(code,ctx);return {h:ctx.test,elements,flush(){while(tasks.length)tasks.shift()();},advance(ms){now+=ms;}};}
 function state(page,w,h,max=4096){return {table:require('../javascript/resolution-advanced-plus.js').BASE,page,w:control(w,max),h:control(h,max),category:'Auto',selected:'16:9',vertical:w<h,autoAnchor:null,locked:false,lockRatio:w/h,last:[w,h],writing:false,matches:false,buttons:[],label:{},lock:{textContent:'',getAttribute:()=>null,setAttribute:()=>{}},abort:new AbortController()};}
 const pair=s=>[+s.w.n.value,+s.h.n.value];
 function set(s,w,h){s.w.n.value=w;s.h.n.value=h;s.w.r.value=w;s.h.r.value=h;}
@@ -52,6 +52,57 @@ a.h.remember(t,{locked:false,vertical:false,autoAnchor:null,category:'HD 720p'})
 edit(a,t,0,1600,'range');assert.deepEqual(pair(t),[1600,720]);assert.deepEqual(pair(i),[1600,720]);
 // A no-op native import expires without changing the saved resolution.
 a.h.allowNative(t);a.advance(11000);a.h.sync(t);assert.deepEqual(Array.from(a.h.preferred.size),[1600,720]);
+// JSON Builder's real Gradio bridge is an explicit transaction, not a
+// native preset change. Preserve the old stored size until a matching receipt.
+let req={id:'json:1',mode:'prompt',width:768,height:1360};
+const result={value:''};
+a.elements.set('#fap_json_t2i_editor',{fapJBTransfer:()=>JSON.stringify(req)});
+a.elements.set('#fap_json_t2i_transfer_result textarea, #fap_json_t2i_transfer_result input',result);
+a.h.nativeAction({composedPath:()=>[{id:'fap_json_t2i_transfer'}]});
+set(t,768,720);a.h.sync(t);assert.deepEqual(pair(t),[768,720]); // partial Gradio response held
+assert.deepEqual(Array.from(a.h.preferred.size),[1600,720]);
+// Ignore an old receipt and don't record it or restore the previous preference.
+result.value=JSON.stringify({id:'stale',mode:'prompt',ok:true,width:512,height:512});
+set(t,768,1360);a.h.sync(t);assert.deepEqual(pair(t),[768,1360]);
+assert.deepEqual(Array.from(a.h.preferred.size),[1600,720]);
+// Accept the backend-confirmed pair, then retain it on future sync and reload.
+result.value=JSON.stringify({id:'json:1',mode:'prompt',ok:true,width:768,height:1360});
+a.h.sync(t);assert.deepEqual(Array.from(a.h.preferred.size),[768,1360]);
+assert.deepEqual(pair(i),[768,1360]);assert.equal(t.vertical,true);
+set(t,1920,1080);a.h.sync(t);assert.deepEqual(pair(t),[768,1360]);
+// Get Resolution is not an import and cannot change the RAP preference.
+req={id:'json:get',mode:'get'};
+a.h.nativeAction({composedPath:()=>[{id:'fap_json_t2i_transfer'}]});
+set(t,512,512);a.h.sync(t);assert.deepEqual(pair(t),[768,1360]);
+// Failed native request restores the previous preferred size, not partial data.
+req={id:'json:fail',mode:'send',width:1232,height:832};
+a.h.nativeAction({composedPath:()=>[{id:'fap_json_t2i_transfer'}]});
+set(t,1232,832);result.value=JSON.stringify({id:'json:fail',mode:'send',ok:false});
+a.h.sync(t);assert.deepEqual(pair(t),[768,1360]);
+// Fallback can notice an actual pending request even if click was not captured.
+req={id:'json:2',mode:'send',width:1280,height:720};
+a.h.sync(t);set(t,1280,720);a.h.sync(t);
+result.value=JSON.stringify({id:'json:2',mode:'send',ok:true,width:1280,height:720});
+a.h.sync(t);assert.deepEqual(Array.from(a.h.preferred.size),[1280,720]);
+// Img2img has a different bridge and may have a smaller allowed native size.
+let iReq={id:'img2img:1',mode:'prompt',width:4096,height:2304};
+let iResult={value:''};
+a.elements.set('#fap_json_i2i_editor',{fapJBTransfer:()=>JSON.stringify(iReq)});
+a.elements.set('#fap_json_i2i_transfer_result textarea, #fap_json_i2i_transfer_result input',iResult);
+a.h.nativeAction({composedPath:()=>[{id:'fap_json_i2i_transfer'}]});
+set(i,2048,1152);iResult.value=JSON.stringify({id:'img2img:1',mode:'prompt',ok:true,width:2048,height:1152,adjusted:true});
+a.h.sync(i);assert.deepEqual(Array.from(a.h.preferred.size),[2048,1152]);assert.deepEqual(pair(t),[2048,1152]);
+// Reapply 1280x720 as in the previous check.
+req={id:'json:3',mode:'send'};a.h.nativeAction({composedPath:()=>[{id:'fap_json_t2i_transfer'}]});
+set(t,1280,720);result.value=JSON.stringify({id:'json:3',mode:'send',ok:true,width:1280,height:720});
+a.h.sync(t);assert.deepEqual(Array.from(a.h.preferred.size),[1280,720]);
+// Timeout can't persist an incomplete response.
+req={id:'json:timeout',mode:'prompt',width:2000,height:2000};
+a.h.nativeAction({composedPath:()=>[{id:'fap_json_t2i_transfer'}]});
+set(t,2000,720);a.advance(17000);a.h.sync(t);assert.deepEqual(pair(t),[1280,720]);
+// The confirmed external dimensions survive a real new page/session.
+a=session();t=state('txt2img',512,512);a.h.states.set('txt2img',t);a.h.sync(t);assert.deepEqual(pair(t),[1280,720]);
+
 // Invalid persisted state is ignored.
 kv.set('forge-rap:/:shared:state-v1','{"size":[0,1280]}');assert.equal(session().h.preferred,null);
 console.log('PASS: shared state, native presets, remount, trusted edits, temporary limits, restart, lock, swap, explicit native imports, invalid state');

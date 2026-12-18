@@ -1,4 +1,4 @@
-/* Forge Resolution Advanced Plus v1.1.0. Independent UI implementation.
+/* Forge Resolution Advanced Plus v1.1.1. Independent UI implementation.
  * Preset data adapted from ComfyUI-Empty-Latent-Advanced-Plus (MIT).
  * Original Empty Latent Advanced by ameyukisora, copyright 2025.
  */
@@ -85,8 +85,56 @@ function allowNative(s,kind='import'){
  if(!s)return;
  s.nativeEdit={kind,before:read(s),until:Date.now()+10000,changed:null,changedAt:0};
 }
+// JSON Builder sends native Gradio outputs and a transaction receipt.
+ // Accept only its explicit Send Resolution / Send to Prompt actions,
+ // not Get Resolution or ordinary Forge preset changes.
+function builderKey(s){return 'fap_json_'+(s.page==='img2img'?'i2i':'t2i');}
+function builderRequest(s){
+ try{
+  const host=root().querySelector('#'+builderKey(s)+'_editor');
+  const req=JSON.parse(host?.fapJBTransfer?.()||'null');
+  return req&&typeof req.id==='string'&&(req.mode==='send'||req.mode==='prompt')?req:null;
+ }catch{return null;}
+}
+function beginBuilder(s){
+ if(!s)return false;
+ const req=builderRequest(s);
+ if(!req||s.builderLast===req.id)return false;
+ s.builderLast=req.id;
+ s.editing=undefined;s.pendingCommit=null;
+ s.nativeEdit={kind:'json-builder',id:req.id,mode:req.mode,until:Date.now()+16000};
+ return true;
+}
+function builderReceipt(s){
+ try{
+  const field=root().querySelector('#'+builderKey(s)+'_transfer_result textarea, #'+builderKey(s)+'_transfer_result input');
+  return JSON.parse(field?.value||'null');
+ }catch{return null;}
+}
+function adoptBuilder(s,result){
+ const d=[Number(result.width),Number(result.height)];
+ if(result.ok!==true||!validPair(d))return false;
+ s.nativeEdit=null;s.last=d;s.vertical=d[0]<d[1];s.lockRatio=d[0]/d[1];s.autoAnchor=null;s.matches=false;s.adjustment='';
+ // This deliberate transfer is now the user's preferred size, so the
+ // persistence feature will restore it rather than the previous size.
+ remember(s,{size:d,vertical:s.vertical,lockRatio:s.lockRatio,autoAnchor:null});
+ console.info('[RAP] JSON Builder resolution accepted:',s.page,d.join(' × '));
+ return true;
+}
 function nativePending(s){
+ // Fallback if the custom button click was not visible at document level.
+ if(!s.nativeEdit)beginBuilder(s);
  const tx=s.nativeEdit;if(!tx)return false;
+ if(tx.kind==='json-builder'){
+  const result=builderReceipt(s);
+  if(result?.id===tx.id&&result.mode===tx.mode){
+   s.nativeEdit=null;
+   if(result.ok===true)adoptBuilder(s,result);
+   return false;
+  }
+  if(Date.now()>=tx.until){s.nativeEdit=null;return false;}
+  return true;
+ }
  const d=read(s),now=Date.now();
  if(tx.kind==='swap'){
   if(samePair(d,tx.before)&&now<tx.until)return true;
@@ -112,6 +160,10 @@ function swapNative(s){
 }
 function nativeAction(e){
  const path=e.composedPath?.()||[];const ids=path.map(x=>x?.id).filter(Boolean);
+ // This is the hidden Gradio bridge button already present in Preview 15.
+ // Read its request synchronously before Forge sends the native response.
+ if(ids.includes('fap_json_t2i_transfer')){beginBuilder(states.get('txt2img'));return;}
+ if(ids.includes('fap_json_i2i_transfer')){beginBuilder(states.get('img2img'));return;}
  if(ids.includes('forge_ui_preset')||ids.includes('setting_sd_model_checkpoint')){
   for(const s of states.values())s.nativeEdit=null;
   return;

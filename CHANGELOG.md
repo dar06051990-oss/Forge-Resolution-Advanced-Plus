@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.1.1
+
+- Fix JSON Builder Plus (Forge AI Prompt Preview 15) resolution transfers being overwritten by RAP persistence.
+- Accept only matching successful Send to Prompt / Send Resolution confirmations; ignore Get Resolution, stale or failed responses and timeouts.
+- Keep shared resolution persistence and existing preset protection unchanged.
+- Add regression coverage for txt2img, img2img, failed transfers and restart persistence. Maintainer-confirmed on Forge Neo.
+
 ## v1.1.0
 
 - Save Width, Height, category, aspect ratio, orientation, lock and Auto anchor in a shared browser state.
